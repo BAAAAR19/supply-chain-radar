@@ -1,4 +1,115 @@
 # Open-source supply-chain risk radar
 
-Ranks PyPI packages by the chance of a new security advisory in the next 12 months, and
-explains why. Work in progress: see `DECISIONS.md` for every data finding and design choice.
+Which of the Python packages you depend on is most likely to get a security advisory in the next
+twelve months? This project answers that for every actively downloaded PyPI package (100k–216k of
+them per snapshot) with a LightGBM model trained on eight point-in-time snapshots of PyPI release
+metadata, download counts, GitHub activity, the dependency graph and OSV advisory history. Paste a
+`requirements.txt` into the risk-report page and it resolves your full dependency tree, ranks every
+package by risk and says why. Every feature is computed only from data that existed on the
+snapshot date, and CI proves it with a planted "canary" advisory.
+
+**Demo:** not public yet. The service runs locally (see below) and deploys to Cloud Run with
+`terraform apply`; making the page public is a one-line IAM change the owner chooses to make.
+
+<!-- RESULTS -->
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Public data in BigQuery
+    A[PyPI distribution_metadata]
+    B[PyPI file_downloads]
+    C[GH Archive]
+    D[deps.dev]
+  end
+  E[OSV export in GCS]
+  A & B & C & D -->|byte-capped, labelled jobs| R[(raw: owned extracts)]
+  E -->|union-find over aliases| R
+  R --> S[dbt staging]
+  S --> G[graph builder: SCC + HyperLogLog transitive dependents, PageRank]
+  G --> I
+  S --> I[dbt intermediate: one model per feature family, as_of() filtered]
+  I --> F[(marts.features_snapshot)]
+  R --> L[(marts.labels: advisories in the next 12 months)]
+  F & L --> T[(marts.training_set)]
+  T -->|Parquet export| M[LightGBM + isotonic calibration, MLflow]
+  M --> SC[monthly scoring job]
+  F --> SC
+  SC --> P[(serving.package_risk + Parquet in GCS)]
+  P --> API[FastAPI on Cloud Run: parse requirements, resolve tree with deps.dev, rank]
+  FEED[PyPI updates feed] --> POLL[poller, every minute] --> PS[Pub/Sub] --> ST[stream scorer: ast-only static analysis] --> BQ[(stream.release_scores)]
+```
+
+- **Point-in-time by construction.** Every dbt intermediate model filters its source with the
+  `as_of()` macro and carries `max_source_event_time`; a generic test fails the build if any row
+  holds an event on or after the snapshot date + 1 day. A canary advisory dated one day after a
+  snapshot must reach the labels and must not reach any feature (it does, and it doesn't, with a
+  positive control showing it reaches later snapshots).
+- **Forward-chaining validation.** Training snapshots 2019-12 to 2022-06 (every six months),
+  validation 2023-06-30, test 2024-06-30, run once. A training snapshot is used only if its
+  12-month label window closed before the evaluation date.
+- **Cost-capped.** Every query is dry-run first, refused above a per-query cap or if it would take
+  the month past a budget, runs with `maximum_bytes_billed`, and carries `phase` / `component`
+  labels so `monitoring/cost_by_label.sql` can attribute every byte.
+
+| Directory | What is there |
+|---|---|
+| `common/` | BigQuery client with dry-run, caps, monthly budget and labels; PEP 503 names |
+| `ingest/` | Phase 1 extracts from public data, OSV loader, repo mapping, CI fixture |
+| `dbt/` | staging → intermediate (feature families) → marts, leakage tests, canary |
+| `graph/` | dependency graph metrics per snapshot, validated against deps.dev |
+| `ml/` | tuning, baselines, LightGBM, calibration, ablations, SHAP, model card |
+| `serving/` | requirements parser, deps.dev resolver, FastAPI app and page, monthly scorer |
+| `stream/` | v2 new-release scorer: poller, Pub/Sub push service, Storage Write API sink |
+| `monitoring/` | cost by pipeline stage, feature drift (PSI), Cloud Monitoring dashboard |
+| `infra/` | Terraform for the whole GCP project, Workload Identity Federation for CI |
+| `notebooks/` | Phase 0 data audit |
+
+## Reproduce
+
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), the gcloud CLI signed in with
+Application Default Credentials, and a GCP project with BigQuery enabled.
+
+```bash
+uv venv --python 3.12 && uv pip install -e ".[ml,serve,stream,dbt,dev]"
+export RADAR_PROJECT=<your-project>   # every query is capped; see common/config.py
+```
+
+```bash
+python -m ingest.osv                                   # OSV export -> raw.osv_pypi
+python -m ingest.run --table pypi_releases             # and the other tables in ingest/run.py
+python -m ingest.repo_map
+python -m graph.builder --date 2019-12-31 ...          # one per snapshot in dbt/seeds
+cd dbt && DBT_PROFILES_DIR=. dbt seed && DBT_PROFILES_DIR=. dbt build --target prod && cd ..
+python -m ml.export && python -m ml.train && python -m ml.train --final
+python -m serving.score --date 2026-11-30
+uvicorn serving.app:app --port 8080                    # http://localhost:8080
+```
+
+To stand up the cloud side (Cloud Run, Scheduler, Workflows, Pub/Sub, budgets, alerts, CI
+identity) copy `infra/example.tfvars`, fill it in and run `terraform apply` in `infra/`. CI
+(`.github/workflows/ci.yml`) runs lint, types, tests, `dbt parse` and `terraform validate` on every
+push, and the BigQuery leakage build once the repository variables from Terraform's outputs are set.
+
+## Limitations
+
+- **Advisories are a proxy for risk.** A package with no advisory may simply be unexamined.
+  Popular packages get more scrutiny, so popularity predicts advisories partly for that reason.
+- **Deliberate attacks are out of scope for v1.** Malicious uploads and account takeovers are
+  different events from vulnerabilities; the v2 stream scorer targets the first, and is built but
+  not deployed.
+- **GH Archive is incomplete from September 2026,** so live scores come from the fallback model
+  without GitHub features and are flagged `degraded`.
+- **Download counts are sampled:** one Sunday a month for training, two days in 2026 for live
+  scoring, scaled by days in the month. Mirrors and CI inflate some packages.
+- **Static repo map.** Package-to-repo links come from 2025 metadata; using them for 2019 features
+  is mitigated (a repo must have had activity before the snapshot) but not eliminated.
+- **Deleted packages stay in the graph.** PyPI's metadata table keeps releases PyPI later removed,
+  which inflates dependent counts for a few spam targets.
+- **Extras and environment markers** are ignored when building the graph and resolving trees;
+  the API reports direct references and local paths as rejected rather than guessing.
+- **PyPI only.** Other ecosystems need their own metadata and graph sources.
+
+See `DECISIONS.md` for every data finding and design choice, with the numbers behind it, and
+`ml/MODEL_CARD.md` / `stream/MODEL_CARD.md` for the two models.

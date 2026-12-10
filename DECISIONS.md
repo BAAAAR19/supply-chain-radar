@@ -166,3 +166,19 @@ Numbers come from `notebooks/00_data_audit.py` and the ingest logs unless stated
 - GH Archive is incomplete from 2026-09 (monthly events fall from ~110M to 54M, 30M and 5M), so
   live scores always come from the fallback model without GH features and are marked
   `degraded = true`. No GH feature is zero-filled.
+
+## Modelling (Phase 3, 2026-12-10)
+
+- **Tuning** on three forward-chaining folds inside the training snapshots (train on all earlier
+  snapshots whose labels closed, evaluate on the next). Eight configurations; the smallest trees
+  won (15 leaves, ≥ 400 rows per leaf, 300 rounds: mean fold PR-AUC 0.156, against 0.136–0.142
+  for 63 leaves). With ~1,000 positives in total, bigger trees memorise.
+- **Calibration** is isotonic regression on the within-snapshot percentile of the score, fitted
+  on validation. Validation Brier is therefore in-sample; the test Brier is the honest figure.
+- **Ablations are small** (validation PR-AUC drop: popularity 0.003, graph 0.005, GH Archive
+  0.013). Feature families overlap: release cadence and contributor counts carry much of what
+  downloads say. The GH-free fallback model loses 0.013 PR-AUC, which is the price of degraded
+  live scoring.
+- **Within-decile results are noisy.** Nine of the ten popularity deciles hold 1–37 positives,
+  so their PR-AUCs swing on a handful of packages. They are reported as they are; the top decile
+  (208 positives) is the one with weight: model 0.352, popularity 0.069, past advisories 0.269.
