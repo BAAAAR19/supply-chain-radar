@@ -1,0 +1,10 @@
+version: 2
+seeds:
+  - name: snapshots
+    description: Feature snapshot dates and their role. Labels close 12 months later.
+    config:
+      column_types: {snapshot_date: date, role: string}
+  - name: python_releases
+    description: CPython minor release dates, to define "current Python" at a snapshot.
+    config:
+      column_types: {minor: string, release_date: date}

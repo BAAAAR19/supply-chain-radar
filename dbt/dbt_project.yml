@@ -1,0 +1,44 @@
+name: supply_chain_radar
+version: "1.0.0"
+config-version: 2
+profile: supply_chain_radar
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+clean-targets: ["target", "dbt_packages"]
+
+# Every BigQuery job dbt starts carries phase/component labels (see common/bq.py for the same
+# scheme in Python), so cost can be grouped from INFORMATION_SCHEMA.JOBS.
+query-comment:
+  comment: "{{ radar_query_labels() }}"
+  job-label: true
+
+vars:
+  # Live scoring passes the scoring date; training uses the seed of snapshot dates.
+  live_snapshot_date: null
+  # The canary leakage test plants a fake advisory one day after a snapshot.
+  canary: false
+  canary_package: "requests"
+  canary_snapshot: "2021-06-30"
+  universe_min_downloads_6m: 1000
+  feature_window_months: 12
+
+models:
+  supply_chain_radar:
+    +persist_docs: {relation: true, columns: true}
+    staging:
+      +schema: staging
+      +materialized: view
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+    marts:
+      +schema: marts
+      +materialized: table
+
+seeds:
+  supply_chain_radar:
+    +schema: staging

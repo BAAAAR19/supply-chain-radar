@@ -1,0 +1,21 @@
+version: 2
+models:
+  - name: stg_releases
+    description: One row per release, parsed. Grain (package, version).
+    columns:
+      - name: package
+        tests: [not_null]
+      - name: upload_time
+        tests: [not_null]
+  - name: stg_downloads
+    description: Monthly download estimates from one sampled day (first Sunday).
+  - name: stg_gh_actor
+    description: Repo x actor x month GitHub activity, bots removed.
+  - name: stg_package_repo
+    columns:
+      - name: package
+        tests: [unique, not_null]
+  - name: stg_advisories
+    description: One row per (vulnerability group, package) with its first-seen time.
+  - name: stg_graph_metrics
+    description: Dependency-graph metrics per package, as of each snapshot.

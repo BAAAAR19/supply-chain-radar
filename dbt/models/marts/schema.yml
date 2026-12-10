@@ -1,0 +1,16 @@
+version: 2
+models:
+  - name: features_snapshot
+    description: One row per package per snapshot date; point-in-time features.
+    tests:
+      - no_future_events
+      - unique_combination: {columns: [snapshot_date, package]}
+  - name: labels
+    tests:
+      - unique_combination: {columns: [snapshot_date, package]}
+    columns:
+      - name: y
+        tests: [not_null, {accepted_values: {values: [0, 1], quote: false}}]
+  - name: training_set
+    tests:
+      - unique_combination: {columns: [snapshot_date, package]}
