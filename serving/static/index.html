@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supply-chain risk radar</title>
+<style>
+  :root {
+    --ink: #1c1d1f; --muted: #62666d; --line: #e3e4e6; --bg: #fbfbfa; --panel: #ffffff;
+    --accent: #2457c5; --t1: #b42318; --t5: #c4320a; --t10: #b54708; --t25: #6b7280;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8e8e6; --muted: #a0a4aa; --line: #34363a; --bg: #161718; --panel: #1e1f21;
+            --accent: #7aa2ff; --t1: #ff7b72; --t5: #ffa657; --t10: #e3b341; --t25: #9ca3af; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+         color: var(--ink); background: var(--bg); }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 70ch; }
+  textarea { width: 100%; min-height: 180px; padding: 12px; border: 1px solid var(--line);
+             border-radius: 8px; background: var(--panel); color: var(--ink);
+             font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+  textarea:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; gap: 12px; align-items: center; margin: 12px 0 28px; flex-wrap: wrap; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 18px;
+           font: inherit; font-weight: 600; cursor: pointer; }
+  button[disabled] { opacity: .6; cursor: progress; }
+  .ghost { background: transparent; color: var(--accent); padding: 9px 4px; font-weight: 500; }
+  .note { color: var(--muted); font-size: 13px; }
+  .summary { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+  .banner { border: 1px solid var(--line); border-left: 3px solid var(--t10); background: var(--panel);
+            padding: 10px 14px; border-radius: 6px; margin: 10px 0; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 8px; overflow: hidden; margin-top: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .pkg { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .tier { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+          border: 1px solid currentColor; white-space: nowrap; }
+  .tier-1 { color: var(--t1); } .tier-5 { color: var(--t5); } .tier-10 { color: var(--t10); }
+  .tier-25, .tier-low, .tier-none { color: var(--t25); }
+  details summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  details ul { margin: 6px 0 2px 18px; padding: 0; font-size: 13px; }
+  .path { color: var(--muted); font-size: 12px; }
+  footer { margin-top: 36px; color: var(--muted); font-size: 13px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Supply-chain risk radar</h1>
+  <p class="lede">Paste a <code>requirements.txt</code>. Every package in the full dependency tree is
+  ranked by the model's estimated chance of a new security advisory in the next 12 months, with the
+  main reasons. It ranks maintenance risk; it does not detect deliberate attacks.
+  <a href="/model-card">How it works and its limits</a>.</p>
+
+  <label for="reqs" class="note">requirements.txt</label>
+  <textarea id="reqs" spellcheck="false" placeholder="django==4.2.7&#10;requests>=2.31&#10;celery[redis]"></textarea>
+  <div class="row">
+    <button id="go" type="button">Score my dependencies</button>
+    <button id="example" type="button" class="ghost">Load an example</button>
+    <span id="status" class="note" role="status" aria-live="polite"></span>
+  </div>
+
+  <section id="out" hidden>
+    <p class="summary" id="summary"></p>
+    <p class="note" id="meta"></p>
+    <div id="banners"></div>
+    <table>
+      <thead><tr><th>Package</th><th>Risk tier</th><th class="num">Probability</th>
+        <th>Popularity</th><th class="num">Dependents</th><th>Why</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+  <footer>Data: PyPI metadata and downloads, GH Archive, OSV and deps.dev. Scores are refreshed monthly.</footer>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const EXAMPLE = "fastapi==0.115.0\nuvicorn[standard]>=0.30\nsqlalchemy>=2.0\npydantic\nhttpx\npython-multipart\njinja2\nalembic\n";
+const tierClass = (t) => !t ? "tier-none" : t === "top 1%" ? "tier-1" : t === "top 5%" ? "tier-5"
+  : t === "top 10%" ? "tier-10" : t === "top 25%" ? "tier-25" : "tier-low";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const fmt = (n) => n == null ? "–" : Number(n).toLocaleString();
+
+$("example").onclick = () => { $("reqs").value = EXAMPLE; $("reqs").focus(); };
+$("go").onclick = async () => {
+  const text = $("reqs").value.trim();
+  if (!text) { $("status").textContent = "Paste a requirements.txt first."; return; }
+  $("go").disabled = true; $("status").textContent = "Resolving the dependency tree…";
+  try {
+    const r = await fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ requirements: text }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    render(await r.json());
+    $("status").textContent = "";
+  } catch (e) {
+    $("status").textContent = "Could not score: " + e.message;
+  } finally { $("go").disabled = false; }
+};
+
+function render(d) {
+  $("out").hidden = false;
+  $("summary").textContent = d.summary;
+  $("meta").textContent = d.packages.length
+    ? `${d.direct} direct, ${d.total} in the full tree · scores from ${d.scored_at ? d.scored_at.slice(0, 10) : "–"} · ${d.elapsed_ms} ms` : "";
+  const b = [];
+  if (d.degraded) b.push("GitHub activity data is incomplete for the current period, so these scores use the fallback model without repository-activity features.");
+  for (const w of d.rejected || []) b.push(w);
+  for (const w of d.warnings || []) b.push(w);
+  $("banners").innerHTML = b.map((t) => `<div class="banner">${esc(t)}</div>`).join("");
+  $("rows").innerHTML = d.packages.map((p) => {
+    const why = (p.reasons || []).length
+      ? `<details><summary>${p.reasons.length} reasons</summary><ul>${p.reasons.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>`
+      : `<span class="note">${p.scored ? "–" : "not scored: outside the scored universe"}</span>`;
+    const path = p.direct ? "direct" : "via " + p.path.slice(0, -1).map(esc).join(" → ");
+    const prob = p.probability == null ? "–" : (p.probability * 100).toFixed(1) + "%";
+    return `<tr><td><span class="pkg">${esc(p.package)}</span>${p.version ? ` <span class="note">${esc(p.version)}</span>` : ""}
+      <div class="path">${path}</div></td>
+      <td><span class="tier ${tierClass(p.risk_tier)}">${esc(p.risk_tier || "not scored")}</span></td>
+      <td class="num">${prob}</td><td>${esc(p.popularity_tier || "–")}</td>
+      <td class="num">${fmt(p.transitive_dependents)}</td><td>${why}</td></tr>`;
+  }).join("");
+}
+</script>
+</body>
+</html>

@@ -17,9 +17,11 @@ SELECT
   rel.snapshot_date,
   s.role,
   rel.package,
-  dl.downloads_6m,
+  dl.downloads_6m * 6 / cal.samples_6m AS downloads_6m,
   GREATEST(rel.last_upload, dl.last_sample) AS max_source_event_time
 FROM rel
 JOIN dl USING (snapshot_date, package)
 JOIN s USING (snapshot_date)
-WHERE dl.downloads_6m >= {{ var('universe_min_downloads_6m') }}
+JOIN {{ ref('int_sample_calendar') }} cal USING (snapshot_date)
+WHERE cal.samples_6m > 0
+  AND dl.downloads_6m * 6 / cal.samples_6m >= {{ var('universe_min_downloads_6m') }}

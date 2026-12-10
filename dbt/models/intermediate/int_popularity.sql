@@ -11,9 +11,18 @@ agg AS (
     SUM(IF(sample_day > DATE_SUB(snapshot_date, INTERVAL 6 MONTH), est_downloads, 0)) AS downloads_6m,
     SUM(est_downloads) AS downloads_12m,
     SUM(IF(sample_day <= DATE_SUB(snapshot_date, INTERVAL 6 MONTH), est_downloads, 0)) AS downloads_prev_6m,
-    COUNT(DISTINCT sample_day) AS n_samples_12m,
     MAX(TIMESTAMP(sample_day)) AS max_source_event_time
   FROM dl GROUP BY 1, 2
+)
+scaled AS (
+  SELECT a.snapshot_date, a.package,
+    SAFE_DIVIDE(a.downloads_3m * 3, cal.samples_3m) AS downloads_3m,
+    SAFE_DIVIDE(a.downloads_6m * 6, cal.samples_6m) AS downloads_6m,
+    SAFE_DIVIDE(a.downloads_12m * 12, cal.samples_12m) AS downloads_12m,
+    SAFE_DIVIDE(a.downloads_prev_6m * 6, cal.samples_prev_6m) AS downloads_prev_6m,
+    cal.samples_12m AS n_samples_12m,
+    a.max_source_event_time
+  FROM agg a JOIN {{ ref('int_sample_calendar') }} cal USING (snapshot_date)
 )
 SELECT
   u.snapshot_date, u.package,
@@ -22,4 +31,4 @@ SELECT
   PERCENT_RANK() OVER (PARTITION BY u.snapshot_date ORDER BY a.downloads_12m) AS popularity_pct,
   a.max_source_event_time
 FROM {{ ref('int_universe') }} u
-JOIN agg a USING (snapshot_date, package)
+JOIN scaled a USING (snapshot_date, package)

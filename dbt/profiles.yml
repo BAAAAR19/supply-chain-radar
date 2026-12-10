@@ -13,6 +13,14 @@ supply_chain_radar:
       priority: interactive
       job_execution_timeout_seconds: 900
       maximum_bytes_billed: 20000000000
+    live:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('RADAR_PROJECT') }}"
+      dataset: live
+      location: US
+      threads: 4
+      maximum_bytes_billed: 20000000000
     ci:
       type: bigquery
       method: oauth

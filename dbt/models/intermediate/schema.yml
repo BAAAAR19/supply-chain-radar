@@ -1,7 +1,7 @@
 version: 2
 x-leakage: &leakage
   - no_future_events
-  - unique_combination: {columns: [snapshot_date, package]}
+  - unique_combination: {arguments: {columns: [snapshot_date, package]}}
 models:
   - name: int_universe
     description: Package universe per snapshot.
@@ -20,3 +20,5 @@ models:
     tests: *leakage
   - name: int_dependency_graph
     tests: *leakage
+  - name: int_sample_calendar
+    description: Download samples available per trailing window, per snapshot.
