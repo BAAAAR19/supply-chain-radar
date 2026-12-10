@@ -29,7 +29,8 @@ SQL_DIR = Path(__file__).parent / "sql"
 # GH Archive months used to resolve repo names to ids, and to find bot accounts.
 REPO_ID_MONTHS = ["201906", "202012", "202206", "202312", "202506"]
 BOT_MONTHS = ["202106", "202406"]
-DEPSDEV_GRAPH_DATE = "2023-06-30"
+# PyPIRequirements has no snapshots before 2026; compare against the live graph date instead.
+DEPSDEV_GRAPH_DATE = "2026-11-30"
 DEPSDEV_MAP_DATE = "2025-06-30"
 
 
@@ -58,8 +59,8 @@ SPECS: dict[str, Spec] = {
     "gh_activity_monthly": Spec(
         "gh_activity_monthly.sql", True, "month", clustering=["repo_id"], max_gb=1
     ),
-    "depsdev_graph_2023": Spec(
-        "depsdev_graph_2023.sql", False, None, clustering=["package"], max_gb=15
+    "depsdev_graph_check": Spec(
+        "depsdev_graph_check.sql", False, None, clustering=["package"], max_gb=15
     ),
 }
 
@@ -201,7 +202,7 @@ def main() -> None:
         total = run_union(name, REPO_ID_MONTHS, dry_run=args.dry_run)
     elif name == "gh_bot_actors":
         total = run_union(name, BOT_MONTHS, dry_run=args.dry_run)
-    elif name == "depsdev_graph_2023":
+    elif name == "depsdev_graph_check":
         snap = nearest_depsdev_snapshot(DEPSDEV_GRAPH_DATE)
         log.info("deps.dev snapshot for graph validation: %s", snap)
         total = run_full(name, dry_run=args.dry_run, params={"depsdev_snapshot": snap})

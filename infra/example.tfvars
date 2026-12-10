@@ -1,0 +1,5 @@
+project_id      = "my-radar-project"
+billing_account = "000000-000000-000000"
+github_repo     = "owner/supply-chain-radar"
+alert_email     = "you@example.com"
+image           = "us-central1-docker.pkg.dev/my-radar-project/radar/radar:latest"

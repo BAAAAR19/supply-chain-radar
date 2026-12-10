@@ -1,0 +1,9 @@
+.venv
+data
+mlruns
+logs
+dbt/target
+dbt/logs
+tests
+notebooks
+.git

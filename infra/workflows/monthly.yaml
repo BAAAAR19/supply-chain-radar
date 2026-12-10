@@ -1,0 +1,30 @@
+# Monthly batch: ingest -> dbt build -> score. Each step is a Cloud Run job; Workflows gives
+# ordering and retries for almost nothing, without Composer.
+# Rendered by Terraform templatefile(): a doubled dollar sign escapes a Workflows expression;
+# a single one is a Terraform variable (project, region).
+main:
+  steps:
+    - init:
+        assign:
+          - jobs: ["radar-ingest", "radar-dbt", "radar-score"]
+    - run_all:
+        for:
+          value: job
+          in: $${jobs}
+          steps:
+            - run_job:
+                try:
+                  call: googleapis.run.v1.namespaces.jobs.run
+                  args:
+                    name: $${"namespaces/${project}/jobs/" + job}
+                    location: ${region}
+                  result: execution
+                retry:
+                  predicate: $${http.default_retry_predicate}
+                  max_retries: 2
+                  backoff:
+                    initial_delay: 60
+                    max_delay: 600
+                    multiplier: 2
+    - done:
+        return: "ok"

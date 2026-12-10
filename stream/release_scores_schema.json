@@ -1,0 +1,16 @@
+[
+  {"name": "package", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "version", "type": "STRING", "mode": "REQUIRED"},
+  {"name": "published_at", "type": "TIMESTAMP", "mode": "NULLABLE"},
+  {"name": "seen_at", "type": "TIMESTAMP", "mode": "NULLABLE"},
+  {"name": "scored_at", "type": "TIMESTAMP", "mode": "REQUIRED"},
+  {"name": "latency_seconds", "type": "FLOAT", "mode": "NULLABLE", "description": "published_at -> scored_at"},
+  {"name": "metadata_score", "type": "FLOAT", "mode": "NULLABLE"},
+  {"name": "code_score", "type": "FLOAT", "mode": "NULLABLE"},
+  {"name": "score", "type": "FLOAT", "mode": "REQUIRED"},
+  {"name": "alerted", "type": "BOOLEAN", "mode": "REQUIRED"},
+  {"name": "reasons", "type": "STRING", "mode": "REPEATED"},
+  {"name": "artifact", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "features_json", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "model_version", "type": "STRING", "mode": "NULLABLE"}
+]

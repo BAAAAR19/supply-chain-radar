@@ -1,0 +1,60 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write   # Workload Identity Federation: no service-account keys exist anywhere
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv venv --python 3.12 && uv pip install -e ".[ml,serve,stream,dbt,dev]"
+      - run: .venv/bin/ruff check . && .venv/bin/ruff format --check .
+      - run: .venv/bin/mypy common ingest graph ml serving stream monitoring
+      - run: .venv/bin/pytest -q -m "not bigquery"
+      - name: dbt parse (no warehouse needed)
+        working-directory: dbt
+        env: {RADAR_PROJECT: ci-placeholder, DBT_PROFILES_DIR: .}
+        run: ../.venv/bin/dbt parse
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+
+  dbt-leakage:
+    # Builds every model against a small fixture window in the ci_* datasets, with the canary
+    # advisory planted, and runs all leakage tests. Needs WIF configured (see infra/).
+    if: ${{ vars.WIF_PROVIDER != '' }}
+    needs: python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.CI_SERVICE_ACCOUNT }}
+      - uses: astral-sh/setup-uv@v3
+      - run: uv venv --python 3.12 && uv pip install -e ".[dbt]"
+      - name: dbt build with the canary
+        working-directory: dbt
+        env: {RADAR_PROJECT: "${{ vars.GCP_PROJECT }}", DBT_PROFILES_DIR: .}
+        # raw_fixture / graph_fixture hold ~2,000 packages (ingest/make_fixture.py), so a full
+        # build with every leakage test costs well under 1 GB.
+        run: |
+          ../.venv/bin/dbt seed --target ci
+          ../.venv/bin/dbt build --target ci \
+            --vars '{canary: true, raw_dataset: raw_fixture, graph_dataset: graph_fixture}'

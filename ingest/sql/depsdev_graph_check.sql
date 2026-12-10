@@ -1,5 +1,6 @@
 -- deps.dev's own parse of direct requirements for the latest release of each PyPI package at
--- the snapshot nearest 2023-06-30. Used only to validate our graph built from requires_dist.
+-- the snapshot nearest the check date. Used only to validate our graph built from requires_dist.
+-- PyPIRequirements is only published from 2026 onward, so the check runs on a 2026 snapshot.
 WITH versions AS (
   SELECT Name, Version, VersionInfo.Ordinal AS ord
   FROM `bigquery-public-data.deps_dev_v1.PackageVersions`

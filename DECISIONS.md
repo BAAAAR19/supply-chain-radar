@@ -93,3 +93,34 @@ Numbers come from `notebooks/00_data_audit.py` and the ingest logs unless stated
   The map is static, so `has_repo` is defined as "mapped and the repo had any GH Archive event
   on or before the snapshot date", which removes most of the look-ahead in a static map.
   141,778 mapped repos resolved to ids.
+- **Repo-map coverage check (plan target ≥ 70% of the top 10k).** Top 10k by downloads,
+  2024-01..06: 91.9% of the top 1k and 89.3% of ranks 1k–10k map to a repo; 88.9% / 79.5% also
+  have a GH Archive repo id. Target met.
+- Phase 1 coverage: downloads, GH actor and GH activity tables each hold all 66 months,
+  2019-01..2024-06. No ingest step refused or failed.
+
+## Dependency graph (Phase 2, 2026-12-10)
+
+- Built from `requires_dist` of each package's latest release at the snapshot (version
+  constraints and extra-only requirements ignored). When the latest release has no
+  `requires_dist` and no wheel, the most recent release that has it is used: 0.8–2% of packages.
+- Transitive dependents: exact sets up to 2,048, HyperLogLog (p=11, ~2.3% error) above that,
+  over the SCC-condensed DAG. ~90 s and < 1 GB RAM per snapshot.
+
+  | snapshot   | nodes     | edges     |
+  |------------|-----------|-----------|
+  | 2019-12-31 |   196,967 |   219,695 |
+  | 2023-06-30 |   547,650 |   981,132 |
+  | 2024-06-30 |   645,705 | 1,351,324 |
+  | 2026-11-30 | 1,088,330 | 2,985,810 |
+
+- **Validation moved from 2023 to 2026.** deps.dev's `PyPIRequirements` has no snapshots before
+  2026 (dry runs over earlier date ranges read 0 bytes), so the 2023 comparison in the plan is
+  impossible. The graph for the live date 2026-11-30 was compared with deps.dev's parse at its
+  nearest snapshot (2.9 GB): over 116,555 packages with dependents in both, Spearman ρ of direct
+  dependents is **0.961** (0.986 on deps.dev's top 10k; Pearson on log counts 0.995).
+- The largest disagreements are spam clusters: `discordautochat` and `discorudo` have ~2,790
+  dependents in our graph and ~105 in deps.dev. `distribution_metadata` keeps releases that
+  PyPI later removed, and deps.dev drops them. This inflates dependent counts for a handful of
+  spam targets; the model sees it at every snapshot alike, so it is noted as a limitation rather
+  than corrected.

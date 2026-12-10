@@ -2,7 +2,7 @@ version: 2
 sources:
   - name: raw
     database: "{{ env_var('RADAR_PROJECT') }}"
-    schema: raw
+    schema: "{{ var('raw_dataset', 'raw') }}"
     description: Owned extracts written by ingest/ (Phase 1). No model reads a public table.
     tables:
       - name: pypi_releases
@@ -16,10 +16,10 @@ sources:
       - name: osv_pypi
         loaded_at_field: first_seen
         freshness: {warn_after: {count: 45, period: day}}
-      - name: depsdev_graph_2023
+      - name: depsdev_graph_check
   - name: graph
     database: "{{ env_var('RADAR_PROJECT') }}"
-    schema: graph
+    schema: "{{ var('graph_dataset', 'graph') }}"
     description: Node metrics written by graph/builder.py, one partition per snapshot date.
     tables:
       - name: node_metrics

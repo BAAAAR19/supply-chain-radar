@@ -2,7 +2,7 @@
 
     python -m graph.builder                      # every date in the snapshots seed
     python -m graph.builder --date 2026-12-01    # one date (live scoring)
-    python -m graph.builder --validate           # compare 2023-06-30 against deps.dev
+    python -m graph.builder --validate           # compare 2026-11-30 against deps.dev
 
 For each package, the release used is the latest non-prerelease uploaded by the end of the
 snapshot day (a prerelease only when there is nothing else). If that release has no
@@ -101,7 +101,7 @@ def write(metrics: pd.DataFrame, date: str) -> None:
     log.info("wrote %d rows to %s", len(metrics), dest)
 
 
-def validate(date: str = "2023-06-30") -> dict[str, float]:
+def validate(date: str = "2026-11-30") -> dict[str, float]:
     """Spearman correlation of our direct-dependent counts with deps.dev's for one snapshot."""
     ours = bq.query_df(
         f"""SELECT package, direct_dependents FROM `{config.project_id()}.{DATASET}.node_metrics`
@@ -112,7 +112,7 @@ def validate(date: str = "2023-06-30") -> dict[str, float]:
     )
     theirs = bq.query_df(
         f"""SELECT dependency AS package, COUNT(DISTINCT package) AS depsdev_direct_dependents
-            FROM `{config.project_id()}.{config.RAW}.depsdev_graph_2023` GROUP BY 1""",
+            FROM `{config.project_id()}.{config.RAW}.depsdev_graph_check` GROUP BY 1""",
         phase="p2",
         component="graph_validate",
         max_gb=1,

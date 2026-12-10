@@ -31,7 +31,8 @@ serve = [
 ]
 stream = [
     "google-cloud-pubsub>=2.23",
-    "feedparser>=6.0",
+    "google-cloud-bigquery-storage>=2.25",
+    "defusedxml>=0.7",
 ]
 dbt = [
     "dbt-core>=1.8,<1.11",
