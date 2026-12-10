@@ -16,7 +16,9 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import subprocess
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -24,7 +26,7 @@ from typing import Any
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from google.cloud import bigquery
+from google.cloud import bigquery, storage
 
 from common import bq, config
 from ml import features as F
@@ -155,6 +157,10 @@ def score_frame(df: pd.DataFrame, version: str, degraded: bool) -> pd.DataFrame:
     )
 
 
+# dbt from the same environment as this interpreter (a venv need not be on PATH).
+DBT = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
+
+
 def build_features(as_of: str) -> pd.DataFrame:
     from graph.builder import build_one, write
 
@@ -162,7 +168,7 @@ def build_features(as_of: str) -> pd.DataFrame:
     env = {**os.environ, "RADAR_PROJECT": config.project_id(), "DBT_PROFILES_DIR": "."}
     subprocess.run(
         [
-            "dbt",
+            DBT,
             "run",
             "--target",
             "live",
@@ -197,18 +203,9 @@ def write_outputs(scores: pd.DataFrame, as_of: str) -> None:
     )
     dest = f"{table}${as_of.replace('-', '')}"
     bq.client().load_table_from_dataframe(scores, dest, job_config=cfg).result()
+    bucket = storage.Client().bucket(bucket_name())
     for name in ("latest", as_of):
-        subprocess.run(
-            [
-                "gcloud",
-                "storage",
-                "cp",
-                str(OUT),
-                f"gs://{bucket_name()}/serving/package_risk/{name}.parquet",
-                "--quiet",
-            ],
-            check=True,
-        )
+        bucket.blob(f"serving/package_risk/{name}.parquet").upload_from_filename(str(OUT))
     log.info("wrote %d scores to %s and gs://%s/serving/", len(scores), dest, bucket_name())
 
 
