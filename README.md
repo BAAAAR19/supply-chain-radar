@@ -110,6 +110,7 @@ python -m ingest.repo_map
 python -m graph.builder --date 2019-12-31 ...          # one per snapshot in dbt/seeds
 cd dbt && DBT_PROFILES_DIR=. dbt seed && DBT_PROFILES_DIR=. dbt build --target prod && cd ..
 python -m ml.export && python -m ml.train && python -m ml.train --final
+python -m ml.publish v1                                # model + feature list to GCS
 python -m serving.score --date 2026-11-30
 uvicorn serving.app:app --port 8080                    # http://localhost:8080
 ```
