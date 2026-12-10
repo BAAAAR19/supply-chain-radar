@@ -13,7 +13,7 @@ agg AS (
     SUM(IF(sample_day <= DATE_SUB(snapshot_date, INTERVAL 6 MONTH), est_downloads, 0)) AS downloads_prev_6m,
     MAX(TIMESTAMP(sample_day)) AS max_source_event_time
   FROM dl GROUP BY 1, 2
-)
+),
 scaled AS (
   SELECT a.snapshot_date, a.package,
     SAFE_DIVIDE(a.downloads_3m * 3, cal.samples_3m) AS downloads_3m,

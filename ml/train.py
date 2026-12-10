@@ -248,7 +248,11 @@ def main() -> None:
         "rows: train %d, valid %d, test %d; data hash %s", len(train), len(valid), len(test), dhash
     )
 
-    mlflow.set_tracking_uri("file:./mlruns")
+    # SQLite store: the plain-folder store is in maintenance mode in MLflow 3.
+    Path("mlruns").mkdir(exist_ok=True)
+    mlflow.set_tracking_uri("sqlite:///mlruns/mlflow.db")
+    if mlflow.get_experiment_by_name("supply-chain-radar") is None:
+        mlflow.create_experiment("supply-chain-radar", artifact_location="mlruns/artifacts")
     mlflow.set_experiment("supply-chain-radar")
     with mlflow.start_run(run_name="validation"):
         mlflow.log_params({"data_hash": dhash, "train_rows": len(train), "valid_rows": len(valid)})

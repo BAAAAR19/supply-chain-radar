@@ -124,3 +124,45 @@ Numbers come from `notebooks/00_data_audit.py` and the ingest logs unless stated
   PyPI later removed, and deps.dev drops them. This inflates dependent counts for a handful of
   spam targets; the model sees it at every snapshot alike, so it is noted as a limitation rather
   than corrected.
+
+## Features and labels (Phase 2, 2026-12-10)
+
+- `dbt build --target prod`: 17 models and 26 tests pass, ~6 GB scanned for the whole build.
+  Every intermediate model and `features_snapshot` passes `no_future_events`
+  (`max_source_event_time` < snapshot + 1 day) and is unique on (snapshot_date, package).
+- Universe (≥ 1,000 estimated downloads in the 6 months before the snapshot) and labels:
+
+  | snapshot   | role  | universe | positives | rate   |
+  |------------|-------|---------:|----------:|-------:|
+  | 2019-12-31 | train |  101,586 |       123 | 0.121% |
+  | 2020-06-30 | train |  118,827 |       127 | 0.107% |
+  | 2020-12-31 | train |  136,097 |       158 | 0.116% |
+  | 2021-06-30 | train |  162,486 |       183 | 0.113% |
+  | 2021-12-31 | train |  141,967 |       222 | 0.156% |
+  | 2022-06-30 | train |  216,126 |       233 | 0.108% |
+  | 2023-06-30 | valid |  164,152 |       295 | 0.180% |
+  | 2024-06-30 | test  |  202,653 |       263 | 0.130% |
+
+  The universe is not monotone (2021-12 dips, 2022-06 jumps): single-day download samples are
+  noisy around the 1,000 threshold, and mirror traffic swings. Kept as is; the model is scored
+  within each snapshot, so the threshold only decides who is ranked.
+- **Canary.** A fake advisory for `requests` dated 2021-07-01 (canary snapshot 2021-06-30 + 1 day)
+  is planted in the CI build on fixture data. It appears in `labels` for 2021-06-30 (y = 1) and is
+  absent from every feature at or before 2021-06-30; as a positive control it does reach
+  `advisory_group_ids_before` from 2021-12-31 on, so the absence test is not vacuous.
+- **Reproducibility.** `marts.training_set` fingerprint (BIT_XOR of FARM_FINGERPRINT over each
+  row's JSON) is identical before and after a full rebuild from raw: 1,243,894 rows,
+  -5201088492046234391.
+- CI fixture: `raw_fixture` / `graph_fixture` hold every package in 1 of 300 hash buckets plus
+  `requests` (13.7 GB to build once; a CI build on it costs < 1 GB).
+
+## Live scoring inputs (Phase 4, 2026-12-10)
+
+- Live date **2026-11-30**. Only two download samples are taken for it, the first Sundays of
+  2026-05 and 2026-11 (147 GB together; a 2026 day scans 73–99 GB). `int_sample_calendar`
+  scales every window by the samples it actually holds, so 3/6/12-month totals stay comparable
+  with training; with one sample in each half-year, growth_6m is still defined. The cost is
+  noise: a single Sunday stands in for six months.
+- GH Archive is incomplete from 2026-09 (monthly events fall from ~110M to 54M, 30M and 5M), so
+  live scores always come from the fallback model without GH features and are marked
+  `degraded = true`. No GH feature is zero-filled.

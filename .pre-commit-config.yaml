@@ -15,6 +15,9 @@ repos:
     rev: v4.6.0
     hooks:
       - id: check-yaml
+      # Real-world requirements files are test inputs: keep them byte-for-byte.
       - id: end-of-file-fixer
+        exclude: ^tests/fixtures/
       - id: trailing-whitespace
+        exclude: ^tests/fixtures/
       - id: detect-private-key

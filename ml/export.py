@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import subprocess
 from pathlib import Path
 
 import pandas as pd
@@ -38,6 +37,10 @@ def export(
     local: Path = LOCAL,
 ) -> Path:
     ensure_bucket()
+    bucket = storage.Client().bucket(bucket_name())
+    # Clear earlier parts first: a smaller re-export would otherwise leave stale files behind.
+    for blob in bucket.list_blobs(prefix=f"{prefix}/"):
+        blob.delete()
     uri = f"gs://{bucket_name()}/{prefix}/part-*.parquet"
     cfg = bigquery.ExtractJobConfig(
         destination_format="PARQUET",
@@ -49,13 +52,17 @@ def export(
     local.mkdir(parents=True, exist_ok=True)
     for old in local.glob("*.parquet"):
         old.unlink()
-    subprocess.run(["gcloud", "storage", "cp", uri, str(local) + "/", "--quiet"], check=True)
+    # The Python client, not `gcloud storage cp`, which can hang on macOS.
+    for blob in bucket.list_blobs(prefix=f"{prefix}/"):
+        blob.download_to_filename(str(local / Path(blob.name).name))
     log.info("exported %s to %s", ref, local)
     return local
 
 
 def load_local(path: Path = LOCAL) -> pd.DataFrame:
-    df = pd.read_parquet(path)
+    # Only finished part files: a directory read would also pick up partial downloads.
+    files = sorted(path.glob("*.parquet")) if path.is_dir() else [path]
+    df = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
     df["snapshot_date"] = pd.to_datetime(df["snapshot_date"]).dt.date.astype(str)
     return df.sort_values(["snapshot_date", "package"]).reset_index(drop=True)
 
