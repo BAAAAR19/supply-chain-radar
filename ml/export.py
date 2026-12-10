@@ -6,8 +6,9 @@ import hashlib
 import logging
 from pathlib import Path
 
+import google.cloud.storage as storage
 import pandas as pd
-from google.cloud import bigquery, storage
+from google.cloud import bigquery
 
 from common import bq, config
 

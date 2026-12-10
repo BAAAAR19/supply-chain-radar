@@ -152,3 +152,66 @@ def test_tiers_and_reasons():
     contrib = np.array([[0.5, -0.2, 0.1]])
     reasons = top_reasons(contrib, X, list(X.columns))
     assert reasons == [["past security advisories: 3", "active GitHub repository: yes"]]
+
+
+def test_probability_cap_ignores_thin_top_steps():
+    from serving.score import probability_cap
+
+    cal = {"x": [0.0, 0.9, 0.999, 0.9999, 1.0], "y": [0.0, 0.001, 0.3, 0.7, 1.0]}
+    assert abs(probability_cap(cal) - 0.3) < 1e-9
+
+
+def test_tree_from_declared_requirements_when_unresolved():
+    """deps.dev knows the release but has no resolved graph yet: build it from :requirements."""
+
+    def req(*deps):
+        return {
+            "pypi": {"dependencies": [{"projectName": n, "environmentMarker": m} for n, m in deps]}
+        }
+
+    declared = {
+        "django/versions/6.1.4": req(
+            ("asgiref", ""), ("sqlparse", ""), ("argon2-cffi", 'extra == "argon2"')
+        ),
+        "asgiref/versions/3.9.1": req(("typing_extensions", 'python_version < "3.11"')),
+        "sqlparse/versions/0.5.3": req(),
+        "typing-extensions/versions/4.15.0": req(),
+    }
+    defaults = {"asgiref": "3.9.1", "sqlparse": "0.5.3", "typing-extensions": "4.15.0"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.split("/packages/", 1)[1]
+        if path.endswith(":dependencies"):
+            return httpx.Response(404, text="dependencies not found")
+        if path.endswith(":requirements"):
+            key = path.removesuffix(":requirements")
+            return (
+                httpx.Response(200, json=declared[key]) if key in declared else httpx.Response(404)
+            )
+        if path in defaults:
+            return httpx.Response(
+                200,
+                json={"versions": [{"versionKey": {"version": defaults[path]}, "isDefault": True}]},
+            )
+        return httpx.Response(404)
+
+    r = Resolver(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    res = asyncio.run(r.resolve(parse_requirements("Django==6.1.4").requirements))
+    assert set(res.nodes) == {"django", "asgiref", "sqlparse", "typing-extensions"}
+    assert "argon2-cffi" not in res.nodes  # extras are skipped
+    assert res.nodes["typing-extensions"].path == ["django", "asgiref", "typing-extensions"]
+    assert res.nodes["asgiref"].version == "3.9.1"
+    assert any("declared requirements" in w for w in res.warnings)
+    assert not any("unavailable" in w for w in res.warnings)
+
+
+def test_reference_percentile_matches_calibration_universe(monkeypatch):
+    from serving import score
+
+    monkeypatch.setattr(score, "REFERENCE_UNIVERSE", 4)
+    raw = np.array([0.9, 0.5, 0.1, 0.3, 0.05, 0.95])
+    downloads = np.array([100, 90, 80, 70, 1, 2])  # the last two are outside the top 4
+    pct = score.reference_percentile(raw, downloads)
+    assert pct[0] == 0.875  # highest of the reference four
+    assert pct[5] == 1.0  # above every reference score
+    assert pct[4] == 0.0  # below every reference score

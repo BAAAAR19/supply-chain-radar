@@ -182,3 +182,30 @@ Numbers come from `notebooks/00_data_audit.py` and the ingest logs unless stated
 - **Within-decile results are noisy.** Nine of the ten popularity deciles hold 1–37 positives,
   so their PR-AUCs swing on a handful of packages. They are reported as they are; the top decile
   (208 positives) is the one with weight: model 0.352, popularity 0.069, past advisories 0.269.
+- **Test run (once, 2026-12-10):** LightGBM PR-AUC 0.334 / P@100 0.61 against past advisories
+  0.281 / 0.51 and popularity 0.040 / 0.14. Out-of-sample calibration over-predicts at the top
+  (riskiest tenth: 1.55% predicted, 1.12% observed) as the base rate fell from 0.18% to 0.13%.
+  The validation run reproduced bit-for-bit inside the final run (seeded, deterministic).
+
+## Live scoring and API (Phase 4, 2026-12-10)
+
+- `serving.score --date 2026-11-30` ran twice; both wrote the same single partition of
+  `serving.package_risk` (434,727 packages, unique) and the Parquet copy in GCS. All rows are
+  `degraded` (fallback model). The full live pipeline costs ~5 GB of BigQuery per run.
+- **Live universe is 2.6× validation's** (434,727 vs 164,152) because 2026 download counts are
+  inflated by mirrors and CI, so more packages pass the 1,000-download bar. Ranking within that
+  larger universe pushed every percentile up (66 of NetBox's 88 packages showed as top 1%).
+  Live percentiles are now taken against the 164,152 most-downloaded live packages, the size
+  the calibrator was fitted on. Check: the share of the most-downloaded 1% that lands in the
+  top risk 1% is 37.6% on validation and 32.2% live, so live tiers mean what validation tiers meant.
+- **Probability cap 0.321.** Isotonic steps above the 99.9th percentile rest on one or two
+  validation packages (the top step is 1.0), so probabilities are capped at the calibrator's value
+  at the 99.9th percentile. Chosen from validation alone, not from the test result.
+- **deps.dev lags new releases.** For recent versions (`Django==6.1.4`, `PyYAML==6.0.4`) deps.dev
+  knows the release but has no resolved graph. The resolver then builds the tree from
+  `:requirements` (declared requirements, extras skipped, each dependency at its default version)
+  and says so in the response. NetBox's requirements: 45 direct → 94 packages, 11 trees built
+  this way, 0.58 s cold / 0.02 s warm locally (plan target: < 3 s warm for 50 dependencies).
+- The page and API were checked locally in a browser. Cloud Run deployment and making the page
+  public are left to the owner (`terraform apply`; the `allUsers` invoker binding in
+  `infra/run.tf` is the switch).

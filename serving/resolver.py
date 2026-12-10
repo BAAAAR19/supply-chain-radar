@@ -1,8 +1,10 @@
 """Resolve the full transitive tree of each direct dependency with the deps.dev API.
 
 For each direct requirement: use its pinned version, or the default version deps.dev reports
-for unpinned ones, then call `:dependencies` for the resolved graph. Trees are merged and
-deduplicated; each package keeps its shortest path from a direct dependency.
+for unpinned ones, then call `:dependencies` for the resolved graph. deps.dev resolves graphs
+some time after a release appears; until then the tree is built from `:requirements` (declared
+direct requirements, extras skipped), taking each dependency's default version. Trees are merged
+and deduplicated; each package keeps its shortest path from a direct dependency.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from serving.requirements import ParsedRequirement
 
 API = "https://api.deps.dev/v3/systems/pypi/packages"
 MAX_NODES = 3000
+MAX_FALLBACK_NODES = 400  # per direct dependency, when building from declared requirements
 
 
 class TTLCache:
@@ -95,25 +98,79 @@ class Resolver:
         url = f"{API}/{quote(name, safe='')}/versions/{quote(version, safe='')}:dependencies"
         return await self._get(url)
 
+    async def requirements(self, name: str, version: str) -> list[str] | None:
+        """Declared direct requirements of one release, extras-only ones skipped."""
+        url = f"{API}/{quote(name, safe='')}/versions/{quote(version, safe='')}:requirements"
+        data = await self._get(url)
+        if data is None:
+            return None
+        deps = (data.get("pypi") or {}).get("dependencies") or []
+        out = []
+        for d in deps:
+            marker = d.get("environmentMarker") or ""
+            if "extra" in marker:
+                continue
+            out.append(normalize(d["projectName"]))
+        return sorted(set(out))
+
+    async def requirements_graph(self, name: str, version: str) -> dict[str, Any] | None:
+        """A `:dependencies`-shaped graph built breadth-first from declared requirements."""
+        root = await self.requirements(name, version)
+        if root is None:
+            return None
+        nodes = [{"versionKey": {"name": name, "version": version}, "relation": "SELF"}]
+        edges: list[dict[str, int]] = []
+        index = {normalize(name): 0}
+        frontier = [(0, root)]
+        while frontier and len(nodes) < MAX_FALLBACK_NODES:
+            new = [d for _, deps in frontier for d in deps if d not in index]
+            new = list(dict.fromkeys(new))[: MAX_FALLBACK_NODES - len(nodes)]
+            versions = await asyncio.gather(*(self.default_version(d) for d in new))
+            for d, v in zip(new, versions, strict=True):
+                index[d] = len(nodes)
+                nodes.append({"versionKey": {"name": d, "version": v}, "relation": "INDIRECT"})
+            for parent, deps in frontier:
+                edges += [{"fromNode": parent, "toNode": index[d]} for d in deps if d in index]
+            reqs = await asyncio.gather(
+                *(
+                    self.requirements(d, v) if v else _none()
+                    for d, v in zip(new, versions, strict=True)
+                )
+            )
+            frontier = [(index[d], r) for d, r in zip(new, reqs, strict=True) if r]
+        return {"nodes": nodes, "edges": edges}
+
+    async def _graph(self, name: str, version: str) -> tuple[dict[str, Any] | None, bool]:
+        graph = await self.dependencies(name, version)
+        if graph is not None:
+            return graph, False
+        return await self.requirements_graph(name, version), True
+
     async def _one(
         self, req: ParsedRequirement
-    ) -> tuple[ParsedRequirement, str | None, dict[str, Any] | None, str | None]:
+    ) -> tuple[ParsedRequirement, str | None, dict[str, Any] | None, str | None, bool]:
         version = req.pinned_version
         warning = None
-        graph = await self.dependencies(req.name, version) if version else None
+        graph, declared = (await self._graph(req.name, version)) if version else (None, False)
         if graph is None:
             if version:
                 warning = f"{req.name}=={version} not found on deps.dev; used the latest release"
             version = await self.default_version(req.name)
-            graph = await self.dependencies(req.name, version) if version else None
+            graph, declared = (await self._graph(req.name, version)) if version else (None, False)
         if graph is None:
             warning = f"{req.name}: dependency tree unavailable from deps.dev"
-        return req, version, graph, warning
+        return req, version, graph, warning, declared
 
     async def resolve(self, reqs: list[ParsedRequirement]) -> Resolution:
         res = Resolution()
         results = await asyncio.gather(*(self._one(r) for r in reqs))
-        for req, version, graph, warning in results:
+        declared = sorted(r.name for r, _, g, _, d in results if g and d)
+        if declared:
+            res.warnings.append(
+                f"{len(declared)} trees built from declared requirements (deps.dev has not "
+                f"resolved these releases yet): {', '.join(declared)}"
+            )
+        for req, version, graph, warning, _ in results:
             if warning:
                 res.warnings.append(warning)
             res.nodes.setdefault(req.name, TreeNode(req.name, version, True, [req.name]))
@@ -162,3 +219,7 @@ def _paths(graph: dict[str, Any], root: str) -> list[tuple[str, str, list[str]]]
         path[0] = root
         out.append((names[i], versions[i], path))
     return out
+
+
+async def _none() -> None:
+    return None

@@ -44,7 +44,7 @@ class ScoreStore:
 def _fetch(path: str) -> Path | None:
     if not path.startswith("gs://"):
         return Path(path)
-    from google.cloud import storage
+    import google.cloud.storage as storage
 
     bucket, _, blob = path[5:].partition("/")
     dest = Path(tempfile.gettempdir()) / "package_risk.parquet"

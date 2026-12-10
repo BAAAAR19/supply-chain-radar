@@ -49,7 +49,7 @@ def parse_feed(xml_text: str) -> list[dict[str, str]]:
 def _load_state() -> list[str]:
     if not STATE_URI.startswith("gs://"):
         return []
-    from google.cloud import storage
+    import google.cloud.storage as storage
 
     bucket, _, blob = STATE_URI[5:].partition("/")
     b = storage.Client().bucket(bucket).blob(blob)
@@ -59,7 +59,7 @@ def _load_state() -> list[str]:
 def _save_state(seen: list[str]) -> None:
     if not STATE_URI.startswith("gs://"):
         return
-    from google.cloud import storage
+    import google.cloud.storage as storage
 
     bucket, _, blob = STATE_URI[5:].partition("/")
     storage.Client().bucket(bucket).blob(blob).upload_from_string(

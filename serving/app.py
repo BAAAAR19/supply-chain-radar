@@ -117,7 +117,10 @@ async def report(body: ReportRequest, request: Request) -> dict[str, Any]:
     top1 = sum(1 for r in scored if r.get("risk_tier") == "top 1%")
     summary = (
         f"{top1} of your {len(rows)} packages are in the top 1% risk tier "
-        f"({len(scored)} scored, {len(rows) - len(scored)} outside the scored universe)."
+        f"({len(scored)} scored, {len(rows) - len(scored)} outside the scored universe). "
+        "For scale: in the 2023-24 validation year about 1 in 10 top-1% packages got an "
+        "advisory, against 1 in 550 overall. Widely used packages rank high because they are "
+        "scrutinised more."
     )
     return {
         "summary": summary,

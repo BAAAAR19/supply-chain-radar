@@ -62,7 +62,23 @@ the snapshot, then to a probability by isotonic regression fitted on validation.
 
 Base rate 0.18%. Brier 0.00145 (in-sample for the calibrator).
 
-<!-- TEST_SECTION -->
+### Test (2024-06-30, labels to 2025-06-30), run once
+
+Final model trained on training and validation snapshots.
+
+| model | PR-AUC | P@100 | P@1000 | R@1000 |
+|---|---:|---:|---:|---:|
+| B1 popularity (downloads 12m) | 0.040 | 0.14 | 0.054 | 0.205 |
+| B2 logistic (log downloads + age) | 0.040 | 0.14 | 0.052 | 0.198 |
+| B3 past advisories | 0.281 | 0.51 | 0.144 | 0.548 |
+| **LightGBM (all features)** | **0.334** | **0.61** | **0.154** | **0.586** |
+| LightGBM fallback (no GH Archive) | 0.319 | 0.59 | 0.147 | 0.559 |
+
+Base rate 0.13%. Brier 0.00103 (out of sample). Calibration holds in the lower bins but
+over-predicts at the top: the riskiest tenth was predicted at 1.55% and observed at 1.12%, because
+the base rate fell from 0.18% (validation) to 0.13%. Treat probabilities as relative; the ranking
+is the reliable output. Top popularity decile (187 of 263 positives): model 0.400, downloads
+0.054, past advisories 0.346.
 
 ### Ablations (validation PR-AUC drop when a family is removed)
 
@@ -89,7 +105,11 @@ Monthly, for the snapshot date "today". When any of the twelve months before it 
 the usual GH Archive volume or is not ingested, every package is scored with the fallback model and
 flagged `degraded`; missing activity is never filled with zeros. For 2026-11-30 this is the case
 (GH Archive volume collapses from September 2026). Live popularity features use two sampled days
-(2026-05-03 and 2026-11-01), scaled to the same units as training.
+(2026-05-03 and 2026-11-01), scaled to the same units as training. The live universe is 2.6× larger than
+validation's (2026 download counts are inflated), so live percentiles are taken against the
+164,152 most-downloaded live packages, the universe size the calibrator was fitted on.
+Probabilities are capped at 0.321, the calibrator's value at the 99.9th percentile, because the
+steps above it rest on one or two validation packages.
 
 ## Known blind spots
 

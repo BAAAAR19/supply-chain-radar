@@ -11,7 +11,7 @@ import argparse
 import logging
 from pathlib import Path
 
-from google.cloud import storage
+import google.cloud.storage as storage
 
 from ml.export import bucket_name, ensure_bucket
 

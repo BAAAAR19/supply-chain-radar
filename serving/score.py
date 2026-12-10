@@ -23,10 +23,11 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+import google.cloud.storage as storage
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from google.cloud import bigquery, storage
+from google.cloud import bigquery
 
 from common import bq, config
 from ml import features as F
@@ -130,6 +131,32 @@ def load_model(version: str) -> tuple[lgb.Booster, lgb.Booster, dict[str, Any]]:
     )
 
 
+# Isotonic steps above the 99.9th percentile rest on one or two validation packages (the very top
+# step is 1.0), so probabilities are capped at the calibrator's value there: every reported
+# probability is backed by at least ~160 validation packages.
+CAP_PERCENTILE = 0.999
+
+
+# The calibrator maps a within-snapshot percentile to a probability, so a percentile must mean the
+# same thing live as in validation. Download counts in 2026 are several times 2023's (mirrors, CI),
+# so the >= 1,000 downloads universe is ~2.6x larger, and the extra low-traffic packages would
+# push every percentile up. Live percentiles are taken against the same number of packages the
+# calibrator saw: the REFERENCE_UNIVERSE most-downloaded live packages.
+REFERENCE_UNIVERSE = 164_152  # validation snapshot 2023-06-30
+
+
+def reference_percentile(raw: np.ndarray, downloads: np.ndarray) -> np.ndarray:
+    n = min(REFERENCE_UNIVERSE, len(raw))
+    ref = np.sort(raw[np.argsort(-downloads, kind="stable")[:n]])
+    lo = np.searchsorted(ref, raw, side="left")
+    hi = np.searchsorted(ref, raw, side="right")
+    return np.clip((lo + hi) / 2 / n, 0.0, 1.0)
+
+
+def probability_cap(cal: dict[str, Any]) -> float:
+    return float(np.interp(CAP_PERCENTILE, cal["x"], cal["y"]))
+
+
 def score_frame(df: pd.DataFrame, version: str, degraded: bool) -> pd.DataFrame:
     model, fallback, cal = load_model(version)
     feats = F.FALLBACK_FEATURES if degraded else F.FEATURES
@@ -137,8 +164,8 @@ def score_frame(df: pd.DataFrame, version: str, degraded: bool) -> pd.DataFrame:
     X = df[feats].astype(float)
     raw = np.asarray(booster.predict(X.to_numpy()))
     contrib = np.asarray(booster.predict(X.to_numpy(), pred_contrib=True))[:, :-1]
-    pct = pd.Series(raw).rank(pct=True, method="average").to_numpy()
-    prob = np.interp(pct, cal["x"], cal["y"])
+    pct = reference_percentile(raw, df["downloads_6m"].astype(float).fillna(0).to_numpy())
+    prob = np.minimum(np.interp(pct, cal["x"], cal["y"]), probability_cap(cal))
     return pd.DataFrame(
         {
             "package": df["package"].to_numpy(),
@@ -156,6 +183,8 @@ def score_frame(df: pd.DataFrame, version: str, degraded: bool) -> pd.DataFrame:
         }
     )
 
+
+LIVE = Path("data/live")
 
 # dbt from the same environment as this interpreter (a venv need not be on PATH).
 DBT = shutil.which("dbt", path=str(Path(sys.executable).parent)) or "dbt"
@@ -182,8 +211,12 @@ def build_features(as_of: str) -> pd.DataFrame:
         env=env,
         check=True,
     )
-    local = export("live_marts.features_snapshot", "exports/live", Path("data/live"))
-    df = pd.read_parquet(local)
+    export("live_marts.features_snapshot", "exports/live", LIVE)
+    return load_live()
+
+
+def load_live() -> pd.DataFrame:
+    df = pd.concat([pd.read_parquet(f) for f in sorted(LIVE.glob("*.parquet"))], ignore_index=True)
     for c in F.FEATURES:
         df[c] = df[c].astype(float)
     return df
@@ -213,12 +246,17 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--date", default=date.today().isoformat())
     p.add_argument("--model-version", default="v1")
+    p.add_argument(
+        "--skip-build",
+        action="store_true",
+        help="rescore the features already exported to data/live",
+    )
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     complete, problems = gh_archive_status(args.date)
     if not complete:
         log.warning("GH Archive incomplete, scoring with the fallback model: %s", problems[:6])
-    df = build_features(args.date)
+    df = load_live() if args.skip_build else build_features(args.date)
     scores = score_frame(df, args.model_version, degraded=not complete)
     write_outputs(scores, args.date)
     print(

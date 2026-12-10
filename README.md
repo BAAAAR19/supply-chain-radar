@@ -11,7 +11,34 @@ snapshot date, and CI proves it with a planted "canary" advisory.
 **Demo:** not public yet. The service runs locally (see below) and deploys to Cloud Run with
 `terraform apply`; making the page public is a one-line IAM change the owner chooses to make.
 
-<!-- RESULTS -->
+## Results
+
+Will a PyPI package get a new security advisory in the next 12 months? Ranked over every package
+with ≥ 1,000 downloads in six months. Positives are rare (0.13–0.18%), so the metrics are PR-AUC
+and precision/recall at the top of the ranked list.
+
+| model | validation PR-AUC | validation P@100 | **test PR-AUC** | **test P@100** | test R@1000 |
+|---|---:|---:|---:|---:|---:|
+| B1 popularity (downloads, 12 months) | 0.051 | 0.16 | 0.040 | 0.14 | 0.205 |
+| B2 logistic (log downloads + age) | 0.052 | 0.18 | 0.040 | 0.14 | 0.198 |
+| B3 past advisories | 0.198 | 0.46 | 0.281 | 0.51 | 0.548 |
+| **LightGBM, 41 features** | **0.269** | **0.57** | **0.334** | **0.61** | **0.586** |
+| LightGBM fallback, no GitHub data | 0.256 | 0.51 | 0.319 | 0.59 | 0.559 |
+
+Validation: 2023-06-30 snapshot, 164,152 packages, 295 with an advisory by 2024-06-30.
+Test: 2024-06-30 snapshot, 202,653 packages, 263 positives by 2025-06-30, scored once.
+
+- **Popularity alone is a weak baseline; history is the strong one.** The model beats past
+  advisories by 0.05–0.07 PR-AUC, and 61 of its top 100 test packages did get an advisory.
+- **It knows more than popularity.** Within the most-downloaded tenth of packages (where 187 of
+  the 263 test positives sit), PR-AUC is 0.400 against 0.054 for downloads alone. Lower deciles
+  hold too few positives (1–33) to say much; all are in `results/`.
+- **No single feature family carries it.** Validation PR-AUC drops by 0.003 without popularity
+  features, 0.005 without the dependency graph and 0.013 without GitHub activity.
+- **Calibration is approximate:** the riskiest tenth was predicted at 1.55% and observed at 1.12%
+  on test. Use the ranking, read the probability as relative.
+
+Details: `ml/MODEL_CARD.md`, `results/validation.json`, `results/test.json`.
 
 ## How it works
 

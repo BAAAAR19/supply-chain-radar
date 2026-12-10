@@ -84,7 +84,20 @@ Validation (June 2023 snapshot, 164,152 packages, 295 got advisories by June 202
 | LightGBM, all features | **0.269** | **0.57** | **0.162** | **0.55** |
 | LightGBM without GitHub data | 0.256 | 0.51 | 0.154 | 0.52 |
 
-<!-- TEST_TABLE -->
+And the single test run, a year later (June 2024 snapshot, 202,653 packages, 263 positives by
+June 2025), trained on everything up to the validation snapshot:
+
+| model | PR-AUC | P@100 | P@1000 | R@1000 |
+|---|---:|---:|---:|---:|
+| B1 popularity | 0.040 | 0.14 | 0.054 | 0.21 |
+| B2 logistic | 0.040 | 0.14 | 0.052 | 0.20 |
+| B3 past advisories | 0.281 | 0.51 | 0.144 | 0.55 |
+| LightGBM, all features | **0.334** | **0.61** | **0.154** | **0.59** |
+| LightGBM without GitHub data | 0.319 | 0.59 | 0.147 | 0.56 |
+
+The ordering held. The history-based models scored higher on test than on validation, and the
+past-advisories baseline jumped most (0.198 to 0.281), which suggests more of the 2024–25
+advisories went to packages that already had one. The gaps between models are what carry over.
 
 The surprise is how weak popularity is on its own. Sorting by downloads gets 16 of the top 100
 right, where a random top 100 would hold fewer than one. That is a big lift over chance, but past
@@ -96,8 +109,9 @@ not popularity, it is history.
 The sharper test splits the universe into ten popularity deciles and asks for PR-AUC within each.
 If the model were just sorting by downloads, it would be no better than downloads inside a decile.
 
-In the top decile, where 208 of the 295 positives sit, the model scores 0.352 PR-AUC against 0.069
-for downloads and 0.269 for past advisories. In the lower deciles the numbers are dominated by
+In the top decile, where 208 of the 295 validation positives sit, the model scores 0.352 PR-AUC
+against 0.069 for downloads and 0.269 for past advisories; on test the same decile gives 0.400,
+0.054 and 0.346. In the lower deciles the numbers are dominated by
 noise: most hold between one and fifteen positives, so a single package moves the score a lot. I
 report them anyway (they are in `results/validation.json`), and the honest summary is that the
 evidence for "knows more than popularity" is strong at the top and too thin to call below it.
@@ -118,6 +132,11 @@ upload); those are different events, and the repo's second component, a streamin
 statically analyses every new PyPI release, targets the second. It sees PyPI only. Its labels
 inherit the biases of the advisory databases, which cover popular packages far better than
 obscure ones.
+
+Calibration needs a caveat too. The probabilities come from isotonic regression fitted on the
+validation year, when 0.18% of packages got an advisory; in the test year it was 0.13%, and the
+riskiest tenth of packages was predicted at 1.55% but observed at 1.12%. The ranking transfers
+between years better than the absolute rate does, so the page shows tiers first.
 
 Live scoring adds one more honest compromise. GH Archive, the public record of GitHub activity,
 becomes incomplete from September 2026, so current scores come from the fallback model trained

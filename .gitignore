@@ -34,3 +34,4 @@ infra/*.tfvars
 *credentials*.json
 service-account*.json
 .env
+.claude/
