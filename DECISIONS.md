@@ -1,0 +1,95 @@
+# Decisions and data findings
+
+Every data finding and design choice, dated. Newest entries go at the bottom of each section.
+Numbers come from `notebooks/00_data_audit.py` and the ingest logs unless stated otherwise.
+
+## Cost guardrails (2026-12-10)
+
+- **Budget:** all BigQuery work in December 2026 stays inside the free 1 TiB/month on-demand
+  allowance. `common/bq.py` refuses any query whose dry run is over its per-query cap, or that
+  would push month-to-date bytes billed past `RADAR_MONTHLY_BUDGET_GB` (default 950 GB).
+  Tested with a deliberately oversized dry run: a 616.5 GB downloads scan was refused against a
+  20 GB cap.
+- **bq CLI default:** `~/.bigqueryrc` sets `--maximum_bytes_billed=20000000000`. Tested by
+  setting it to 1 MB and confirming a 0.6 GB query was rejected by BigQuery.
+- **Custom daily quota:** the "Query usage per day" quota is not adjustable on this project
+  (free-trial account). The two caps above replace it.
+- **Labels:** every job carries `phase` and `component` labels; spend by stage comes from
+  `INFORMATION_SCHEMA.JOBS_BY_PROJECT` (see `monitoring/cost_by_label.sql`).
+- **Project:** the dedicated project step is pending; everything runs in the project set by
+  `RADAR_PROJECT` / `gcloud config`. Moving is a table copy (free) plus `terraform apply`.
+
+## Data audit (Phase 0, 2026-12-10)
+
+### GH Archive
+- Mean events per day over one full week in June: 2019 1.62M, 2022 3.11M, 2024 4.66M,
+  2025 3.56M, 2026 3.81M.
+- Monthly totals are stable at ~107–120M events from 2025-06 to 2026-07, then collapse:
+  2026-09 54M, 2026-10 30M, 2026-11 5M, 2026-12 (to date) 1M.
+- A level shift of about −30% happens in 2025-06 (149M in May, 108M in June) and the bytes per
+  event fall sharply from 2025-10 (payload trimming). Neither affects training: every feature
+  window ends by 2024-06-30.
+- **Decision:** the plan's mid-2025 cut-off stands. Live scoring always uses the fallback model
+  without GitHub features and sets `degraded=true`.
+
+### PyPI release metadata (`distribution_metadata`)
+- 196 GB, 27.0M file rows, partitioned by `upload_time` (not clustered).
+- Earliest upload 2005-03-21.
+- Share of releases with a non-empty `requires_dist`, by year: 2017 31%, 2018 42%, 2019 52%,
+  2020 59%, 2021 65%, 2022 68%, 2023 71%, 2024 82%, 2025 89%. Empty can mean "no deps" or
+  "metadata missing" (old sdists); they cannot be told apart.
+- **Decision:** the graph builder uses the latest release as of the snapshot, falling back to
+  the most recent earlier release with `requires_dist` when the latest has none and ships no
+  wheel. Recorded as a limitation; early snapshots have a thinner graph.
+- No `yanked` column exists in the BigQuery table, so the "yanked releases" feature is dropped.
+
+### PyPI downloads (`file_downloads`)
+- 1.52 PB, 3.87T rows; partitioned by day on `timestamp`, clustered by `project`.
+- Bytes for one day, `project` column only: 2019-06-15 1.3 GB, 2021 7.2 GB, 2023 16.6 GB,
+  2024 18.8 GB, 2025-06-15 33.7 GB, 2026-09-15 98 GB. A Sunday (2023-06-18) is 9.4 GB, about
+  57% of a weekday.
+
+### deps.dev
+- 239 weekly snapshots, 2022-05-08 to 2026-12-07. Every table is partitioned by `SnapshotAt`;
+  `Dependencies`, `PackageVersions` and `PackageVersionToProject` are clustered by `System`,
+  so a PyPI-only read of one snapshot is cheap (2.5 GB for `Dependencies`).
+- `SnapshotAt` values carry sub-second precision: filter with `DATE(SnapshotAt) = ...`, not an
+  exact timestamp (an exact match silently prunes to zero partitions).
+- Snapshots used: 2023-06-26 (graph validation), 2025-06-30 (repo mapping).
+
+### OSV PyPI export
+- 27,243 entries: 14,453 non-malicious, 12,169 `MAL-` (kept apart for v2).
+- Merging ids and aliases with union-find gives 7,262 vulnerability groups and 8,455
+  (group, package) rows.
+- 6,102 groups have more than one entry; in 54% of them the `published` dates differ by more
+  than 30 days (median 54 days). Taking the earliest date across aliases matters.
+- First-seen counts by year: 2019 233, 2020 354, 2021 913, 2022 961, 2023 595, 2024 771,
+  2025 848, 2026 2,949. The 2026 jump is outside every label window.
+- **Decision:** first-seen = earliest of `published` and GHSA's `nvd_published_at` across all
+  aliases. Withdrawn entries are dropped.
+
+### Snapshot dates
+- Confirmed as planned: train 2019-12-31 to 2022-06-30 every six months (6 snapshots),
+  validation 2023-06-30, test 2024-06-30. Labels close by 2025-06-30.
+
+## Ingestion (Phase 1, 2026-12-10)
+
+- **Downloads sampling changed from two days a month (1st and 15th) to one: the first Sunday of
+  each month.** Two weekday samples over 2019-01..2024-06 would scan ~0.8 TB on their own and
+  break the free-tier budget. A fixed weekday keeps the series consistent (the 15th lands on a
+  different weekday every month, and Sundays have ~40% fewer downloads than weekdays).
+  Monthly estimate = sampled count × days in month. Cost: 408 GB for 66 months.
+- **Release-level, not file-level, `pypi_releases`.** One row per (package, version), with
+  file facts folded into `has_wheel`, `has_sdist`, `has_platform_wheel`, `n_files`. Metadata is
+  taken from the richest file (wheels first). Keeps owned storage well under 10 GB.
+- **GitHub activity keyed on numeric repo ids.** Names are resolved to ids once
+  (`gh_repo_ids`, 5 months sampled), then monthly scans filter on `repo.id`. Ids survive renames
+  and the scan reads ~40% fewer bytes than filtering on names.
+- **Bots removed by id.** `gh_bot_actors` holds ids of `[bot]` / `-bot` logins from two months,
+  so the monthly scans never read `actor.login`.
+- **"Pull requests opened" is approximated by all `PullRequestEvent`s**, and the same for issues:
+  the action lives in the large `payload` column, which is never read.
+- **Repo map:** 686,705 packages map to a GitHub repo (deps.dev 2025-06-30 plus PyPI URLs).
+  The map is static, so `has_repo` is defined as "mapped and the repo had any GH Archive event
+  on or before the snapshot date", which removes most of the look-ahead in a static map.
+  141,778 mapped repos resolved to ids.
