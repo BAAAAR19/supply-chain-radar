@@ -3,6 +3,7 @@ name = "supply-chain-radar"
 version = "0.1.0"
 description = "Ranks PyPI packages by the chance of a new security advisory in the next 12 months."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "google-cloud-bigquery>=3.25",
@@ -50,7 +51,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["setuptools>=70"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

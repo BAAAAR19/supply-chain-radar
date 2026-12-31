@@ -1,21 +1,32 @@
 # Open-source supply-chain risk radar
 
-Which of the Python packages you depend on is most likely to get a security advisory in the next
-twelve months? This project answers that for every actively downloaded PyPI package (100k–216k of
-them per snapshot) with a LightGBM model trained on eight point-in-time snapshots of PyPI release
-metadata, download counts, GitHub activity, the dependency graph and OSV advisory history. Paste a
-`requirements.txt` into the risk-report page and it resolves your full dependency tree, ranks every
-package by risk and says why. Every feature is computed only from data that existed on the
-snapshot date, and CI proves it with a planted "canary" advisory.
+**Paste a `requirements.txt` and see which packages in your dependency tree are most likely to get
+a security advisory in the next 12 months, and why.**
 
-**Demo:** not public yet. The service runs locally (see below) and deploys to Cloud Run with
-`terraform apply`; making the page public is a one-line IAM change the owner chooses to make.
+![Risk report for a small FastAPI project: 20 packages in the full tree, ranked by risk tier, with the reasons for the top two](docs/images/risk-report.png)
+
+<sub>The page running locally, with scores for the 2026-11-30 snapshot. Probabilities are capped at 32.1%, so the
+riskiest packages tie; read the tier first.</sub>
+
+- **It beats the obvious baselines.** On a held-out year, 61 of its 100 highest-ranked packages got
+  an advisory, against 51 when ranking by past advisories and 14 when ranking by downloads.
+- **It is built not to see the future.** Features are cut off at each snapshot date, dbt tests fail
+  the build on any later event, and a planted "canary" advisory dated one day after a snapshot was
+  confirmed to reach the label but none of the features.
+- **It runs on public data at low cost.** The sources include a 1.5 PB downloads table; sampling and
+  byte caps kept all of the BigQuery work to about 0.86 TB, inside the free monthly tier.
+
+The model is LightGBM, trained on six-monthly snapshots of PyPI release metadata, downloads, GitHub
+activity, the dependency graph and OSV advisory history, with 100k–216k packages per snapshot. There
+is no public demo: run it locally (see [Reproduce](#reproduce)) or deploy it to Cloud Run with
+Terraform. The full story is in the [write-up](docs/blog_post.md), the
+[decisions log](DECISIONS.md) and the [model card](ml/MODEL_CARD.md).
 
 ## Results
 
-Will a PyPI package get a new security advisory in the next 12 months? Ranked over every package
-with ≥ 1,000 downloads in six months. Positives are rare (0.13–0.18%), so the metrics are PR-AUC
-and precision/recall at the top of the ranked list.
+Every package with at least 1,000 estimated downloads in the six months before the snapshot is
+ranked. Positives are rare (0.13–0.18%), so the metrics are PR-AUC and precision/recall at the top
+of the list.
 
 | model | validation PR-AUC | validation P@100 | **test PR-AUC** | **test P@100** | test R@1000 |
 |---|---:|---:|---:|---:|---:|
@@ -38,7 +49,8 @@ Test: 2024-06-30 snapshot, 202,653 packages, 263 positives by 2025-06-30, scored
 - **Calibration is approximate:** the riskiest tenth was predicted at 1.55% and observed at 1.12%
   on test. Use the ranking, read the probability as relative.
 
-Details: `ml/MODEL_CARD.md`, `results/validation.json`, `results/test.json`.
+Details: [`ml/MODEL_CARD.md`](ml/MODEL_CARD.md), [`results/validation.json`](results/validation.json),
+[`results/test.json`](results/test.json).
 
 ## How it works
 
@@ -68,17 +80,19 @@ flowchart LR
   FEED[PyPI updates feed] --> POLL[poller, every minute] --> PS[Pub/Sub] --> ST[stream scorer: ast-only static analysis] --> BQ[(stream.release_scores)]
 ```
 
-- **Point-in-time by construction.** Every dbt intermediate model filters its source with the
-  `as_of()` macro and carries `max_source_event_time`; a generic test fails the build if any row
-  holds an event on or after the snapshot date + 1 day. A canary advisory dated one day after a
-  snapshot must reach the labels and must not reach any feature (it does, and it doesn't, with a
-  positive control showing it reaches later snapshots).
+- **Point-in-time by construction.** Every dbt feature model filters its source with the `as_of()`
+  macro (the graph builder applies the same cutoff in its own query) and carries
+  `max_source_event_time`; a generic test fails the build if any row holds an event on or after the
+  snapshot date + 1 day. A canary advisory dated one day after a snapshot must reach the labels and
+  must not reach any feature (it does, and it doesn't, with a positive control showing it reaches
+  later snapshots).
 - **Forward-chaining validation.** Training snapshots 2019-12 to 2022-06 (every six months),
   validation 2023-06-30, test 2024-06-30, run once. A training snapshot is used only if its
   12-month label window closed before the evaluation date.
-- **Cost-capped.** Every query is dry-run first, refused above a per-query cap or if it would take
-  the month past a budget, runs with `maximum_bytes_billed`, and carries `phase` / `component`
-  labels so `monitoring/cost_by_label.sql` can attribute every byte.
+- **Cost-capped.** Every query the Python code runs is dry-run first and refused above a per-query cap
+  or if it would take the month past a budget. dbt models run under their own `maximum_bytes_billed`.
+  Jobs carry `phase` / `component` labels, so `monitoring/cost_by_label.sql` can break cost down by
+  stage.
 
 | Directory | What is there |
 |---|---|
@@ -141,3 +155,10 @@ push, and the BigQuery leakage build once the repository variables from Terrafor
 
 See `DECISIONS.md` for every data finding and design choice, with the numbers behind it, and
 `ml/MODEL_CARD.md` / `stream/MODEL_CARD.md` for the two models.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). The data is not: PyPI, GH Archive, deps.dev and OSV
+data stay under their own terms. The files in `tests/fixtures/requirements/` were copied from the
+projects listed in [`SOURCES.txt`](tests/fixtures/requirements/SOURCES.txt) and stay under those
+projects' licences.

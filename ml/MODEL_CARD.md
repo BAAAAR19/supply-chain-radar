@@ -23,7 +23,7 @@ vulnerabilities in a pinned version, and does not detect malicious packages.
 - **Sources:** PyPI `distribution_metadata` and `file_downloads` (one Sunday sampled per month),
   GH Archive (pushes, pull-request and issue events, contributors; bots removed), the dependency
   graph built from `requires_dist`, OSV. Every feature uses only data available on the snapshot
-  date; dbt tests and a canary advisory enforce this in CI.
+  date; dbt tests and a canary advisory check this.
 
 ## Features (41; the fallback model uses the 32 without GH Archive)
 
